@@ -209,11 +209,16 @@ fn processing_status(runtime: &RuntimeConfig, json_output: bool) -> Result<()> {
 }
 
 pub(crate) fn restore_raw_microphone(config: &super::Config) -> Result<()> {
-    super::run_or_print(
-        false,
-        "pactl",
-        &["set-default-source", &config.profile.default_source],
-    )
+    let source = &config.profile.default_source;
+    if !super::pipewire_nodes()?
+        .iter()
+        .any(|node| node.name == *source && node.media_class.as_deref() == Some("Audio/Source"))
+    {
+        // The configured mic is gone; let WirePlumber choose the default.
+        return Ok(());
+    }
+
+    super::run_or_print(false, "pactl", &["set-default-source", source])
 }
 
 fn print_processing_status(status: &nexus_audio_processing::RuntimeStatus, queried: bool) {
