@@ -3982,6 +3982,97 @@ exit 0
         fs::write(root.join("completed"), "ok").expect("write completion marker");
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn restore_raw_microphone_only_sets_a_present_source() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let root = std::env::temp_dir().join(format!(
+            "sonix-raw-mic-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("clock after epoch")
+                .as_nanos()
+        ));
+        fs::create_dir(&root).expect("create shim dir");
+        for (name, body) in [
+            (
+                "pw-dump",
+                "IFS= read -r dump < pw-dump.json || exit 1\nprintf '%s\\n' \"$dump\"",
+            ),
+            ("pactl", "printf '%s\\n' \"$@\" >> pactl.log"),
+        ] {
+            let path = root.join(name);
+            fs::write(&path, format!("#!/bin/sh\n{body}\n")).expect("write shim");
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).expect("chmod shim");
+        }
+
+        let mut command = Command::new(std::env::current_exe().expect("current test executable"));
+        command
+            .args([
+                "--exact",
+                "--ignored",
+                "tests::restore_raw_microphone_contract_subprocess",
+            ])
+            .current_dir(&root)
+            .env("SONIX_RAW_MIC_TEST", "1")
+            .env("PATH", &root);
+        let output = command_output_with_timeout(command, Duration::from_secs(10))
+            .expect("run raw mic test subprocess");
+        let log = fs::read_to_string(root.join("pactl.log"));
+        let _ = fs::remove_dir_all(&root);
+
+        assert!(
+            output.status.success(),
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            log.expect("read pactl log"),
+            "set-default-source\nraw_mic\n"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    #[ignore = "driven by restore_raw_microphone_only_sets_a_present_source"]
+    fn restore_raw_microphone_contract_subprocess() {
+        if std::env::var_os("SONIX_RAW_MIC_TEST").is_none() {
+            return;
+        }
+        let mut config = Config::default();
+        config.profile.default_source = "raw_mic".into();
+        let node = |id, name, class| {
+            serde_json::json!({
+                "id": id, "type": "PipeWire:Interface:Node",
+                "info": {"props": {"node.name": name, "media.class": class}},
+            })
+        };
+        let write_graph = |nodes| {
+            fs::write("pw-dump.json", format!("{nodes}\n")).expect("write PipeWire graph");
+        };
+
+        // Losing only the sink must not block restoring the mic.
+        write_graph(serde_json::json!([node(1, "raw_mic", "Audio/Source")]));
+        restore_raw_microphone(&config).expect("restore surviving mic");
+        assert!(
+            Path::new("pactl.log").exists(),
+            "pactl must run for the surviving mic"
+        );
+
+        write_graph(serde_json::json!([
+            node(1, "raw_mic", "Audio/Sink"),
+            node(2, "other_mic", "Audio/Source"),
+        ]));
+        restore_raw_microphone(&config).expect("leave default alone without the configured mic");
+
+        fs::remove_file("pw-dump.json").expect("remove PipeWire graph");
+        let error = restore_raw_microphone(&config).expect_err("propagate the PipeWire error");
+        assert!(error.to_string().contains("pw-dump failed"), "{error:#}");
+    }
+
     #[test]
     fn parses_configured_output_sinks() {
         let config: Config = serde_json::from_value(serde_json::json!({
