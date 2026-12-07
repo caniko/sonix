@@ -68,7 +68,9 @@ currently expects `producer.name: "sonix-goxlr"` while `adopt` emits
 `"goxlr-nexus"`).
 
 The read-only `plan --json` evaluates current defaults, the GoXLR/fallback
-path, PipeWire links, and, when enabled, OBS source mutations. `apply` executes
+path, PipeWire links, and, when enabled, OBS source create/update mutations
+(note that `plan --json` omits the retired `GoXLR Desktop Mix` input deletion
+that `obs sync` performs). `apply` executes
 only the audio-routing operations, while `obs sync` executes OBS changes. The
 versioned `sonix.goxlr.plan/v2` document (checked-in schema at
 `schemas/plan-v2.schema.json`, which likewise expects `producer.name:
@@ -81,9 +83,10 @@ a pure convergence signal when OBS is enabled).
 deltas, and verifies the graph on its next observation. Use `--observe-only`
 as a canary that leaves audio routing unchanged (runtime status publishing and
 enabled telemetry still run). Its watcher caches stable GoXLR device status in
-an `Arc`-backed cache, refreshing on periodic resync/retry and when configured
-endpoint presence changes rather than launching a status probe for every
-sink/source or card event.
+an `Arc`-backed cache, refreshing on periodic resync/retry and—in active mode
+only, when the two configured GoXLR endpoints transition between both present
+and not both present (observe-only mode skips this invalidation branch)—rather
+than launching a status probe for every sink/source or card event.
 
 The Home Manager module owns the card profile and GoXLR daemon. The UCM
 SplitPCM split stays enabled: only then does GoXLR expose `HiFi` and the
@@ -128,8 +131,8 @@ not explicitly configured, and leaves global Desktop Audio and Mic/Aux devices
 untouched. "GoXLR Mic" uses `default` to track `follow`'s selected source:
 processed when healthy, raw otherwise. When OBS integration is enabled,
 `doctor` checks the websocket handshake, that each configured input exists, and
-that its device exists in PipeWire; two sources on one device fail as doubled
-audio.
+that each explicit device exists in PipeWire (for `default`, it compares against
+the selected source name); two sources on one device fail as doubled audio.
 
 ## Embedded microphone processing
 
@@ -146,13 +149,15 @@ goxlr-nexus processing echo on
 goxlr-nexus processing status --json
 ```
 
-Routing selects the processed source when the control socket reports a running,
-healthy, active processor and the reported virtual node exists in PipeWire (it
-does not compare reported capture/render targets against config). Runtime,
-PipeWire endpoint, or DSP failures trigger fallback to the configured raw GoXLR
-mic when that raw source is present, as do shutdown and service failure
-(if the raw source is absent, the write is skipped and WirePlumber owns the
-default).
+During normal GoXLR routing (both configured GoXLR endpoints present), Sonix
+selects the processed source when the control socket reports a running, healthy,
+active processor and the reported virtual node exists in PipeWire (it does not
+compare reported capture/render targets against config), and otherwise selects
+the configured raw GoXLR mic. When GoXLR itself is unavailable, the fallback
+path changes only the default sink rather than switching the microphone. On
+shutdown or service failure, best-effort fail-open hooks attempt to restore the
+configured raw GoXLR mic if present (skipping the write and leaving the default
+to WirePlumber if absent).
 
 The processor writes state atomically under an advisory lock to
 `$XDG_STATE_HOME/sonix/processing-v1.json` (or
@@ -171,9 +176,10 @@ the physical GoXLR FX button (such as crackling or distortion):
 # Pkl: telemetry = new { enable = true }
 ```
 
-`follow` samples GoXLR FX/button state and Sonix health/counters once per
-second, plus defaults and PipeWire presence every 5 s. It writes `sample` on
-state changes (with a heartbeat every 60 s), `fxTransition` on FX
+`follow` targets one-second samples of GoXLR FX/button state and Sonix
+health/counters, refreshing defaults and PipeWire presence every 5 samples
+(about 5 s). It writes `sample` on state changes (with a heartbeat every 60
+samples, about 60 s), `fxTransition` on FX
 enable/button changes observed between samples, and `topology` when defaults or
 PipeWire presence change, to `$XDG_STATE_HOME/sonix/telemetry/telemetry.jsonl`
 (falling back to `$HOME/.local/state/sonix/telemetry/telemetry.jsonl`; 2×16 MiB
