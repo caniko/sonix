@@ -139,9 +139,9 @@ the selected source name); two sources on one device fail as doubled audio.
 When enabled, the GoXLR Nexus process also publishes a PipeWire virtual mic at
 the configured sample rates and channel counts. It uses
 `nexus-audio-processing` for Sonora's current WebRTC noise suppression and AEC3,
-feeding the configured render monitor to AEC before processing the configured
-GoXLR capture source. Top-level Sonix settings control both stages; state
-persists separately in the XDG state directory:
+feeding the monitor of `profile.defaultSink` to AEC before processing the
+configured GoXLR capture source. Top-level Sonix settings control both stages;
+state persists separately in the XDG state directory:
 
 ```sh
 goxlr-nexus processing noise on
@@ -149,17 +149,18 @@ goxlr-nexus processing echo on
 goxlr-nexus processing status --json
 ```
 
-On the ready GoXLR routing path (configured endpoints present and GoXLR status
-usable), Sonix selects the processed source when the control socket reports a
-running, healthy, active processor and the reported virtual node exists in
-PipeWire (it does not compare reported capture/render targets against config),
-and otherwise selects the configured raw GoXLR mic. When GoXLR status is
-unusable (for example, unplugged or a wedged daemon even while both endpoints
-remain present), reconciliation falls back to changing only the default sink.
-Separately, `follow` makes a best-effort fail-open attempt to restore the
-configured raw GoXLR mic if present when an endpoint disappears while the
-processor is running, as do shutdown and service failure hooks (skipping the
-write and leaving the default to WirePlumber if the raw source is absent).
+When GoXLR status is usable, reconciliation attempts the full routing plan:
+Sonix selects the processed source when the control socket reports a running,
+healthy, active processor and the reported virtual node exists in PipeWire (it
+does not compare reported capture/render targets against config), and otherwise
+selects the configured raw GoXLR mic. When GoXLR status is unusable (for
+example, unplugged or a wedged daemon even while both endpoints remain present),
+reconciliation can only change the default sink, and only if a configured output
+is available. Separately, `follow` makes a best-effort fail-open attempt to
+restore the configured raw GoXLR mic if present when an endpoint disappears
+while the processor is running, as do shutdown and service failure hooks
+(skipping the write and leaving the default to WirePlumber if the raw source is
+absent).
 
 The processor writes state atomically under an advisory lock to
 `$XDG_STATE_HOME/sonix/processing-v1.json` (or
@@ -179,23 +180,24 @@ the physical GoXLR FX button (such as crackling or distortion):
 ```
 
 `follow` targets one-second samples of GoXLR FX/button state and Sonix
-health/counters, refreshing defaults and PipeWire presence every 5 samples
-(about 5 s). It writes `sample` on state changes (with a heartbeat every 60
-samples, about 60 s), `fxTransition` on FX
-enable/button changes observed between samples, and `topology` when defaults or
-PipeWire presence change, to `$XDG_STATE_HOME/sonix/telemetry/telemetry.jsonl`
+health/counters, refreshing defaults and PipeWire presence/node-and-link counts
+every 5 samples (about 5 s). It writes `sample` on state changes (with a
+heartbeat after 60 samples without a written sample, about 60 s), `fxTransition`
+on FX enable/button changes observed between samples, and `topology` when
+defaults, PipeWire presence, or node/link counts change, to
+`$XDG_STATE_HOME/sonix/telemetry/telemetry.jsonl`
 (falling back to `$HOME/.local/state/sonix/telemetry/telemetry.jsonl`; 2×16 MiB
 rotation, 0600 files). Serials, profile/preset names, and USB topology are
-redacted from the structured GoXLR summary (probe error strings, including
-`goxlr-client` stderr, are recorded verbatim). Telemetry records no audio and
+redacted from the structured GoXLR summary (probe error strings are not redacted
+and may include `goxlr-client` stderr). Telemetry records no audio and
 sends nothing off-host. Compare the distorted state with the state after a
 manual FX cycle; telemetry never toggles FX.
 
 ## Declarative GoXLR Utility artifacts
 
 The `goxlr-config` companion binary and `homeModules.goxlr-utility` module
-preserve Utility-owned files losslessly as content-addressed artifacts: native
-settings, profiles, presets, samples, and icons.
+preserve Utility-owned files losslessly as opaque files verified by SHA-256:
+native settings, profiles, presets, samples, and icons.
 
 ```nix
 inputs.goxlr-nexus.homeModules.goxlr-utility
