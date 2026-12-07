@@ -149,15 +149,17 @@ goxlr-nexus processing echo on
 goxlr-nexus processing status --json
 ```
 
-During normal GoXLR routing (both configured GoXLR endpoints present), Sonix
-selects the processed source when the control socket reports a running, healthy,
-active processor and the reported virtual node exists in PipeWire (it does not
-compare reported capture/render targets against config), and otherwise selects
-the configured raw GoXLR mic. When GoXLR itself is unavailable, the fallback
-path changes only the default sink rather than switching the microphone. On
-shutdown or service failure, best-effort fail-open hooks attempt to restore the
-configured raw GoXLR mic if present (skipping the write and leaving the default
-to WirePlumber if absent).
+On the ready GoXLR routing path (configured endpoints present and GoXLR status
+usable), Sonix selects the processed source when the control socket reports a
+running, healthy, active processor and the reported virtual node exists in
+PipeWire (it does not compare reported capture/render targets against config),
+and otherwise selects the configured raw GoXLR mic. When GoXLR status is
+unusable (for example, unplugged or a wedged daemon even while both endpoints
+remain present), reconciliation falls back to changing only the default sink.
+Separately, `follow` makes a best-effort fail-open attempt to restore the
+configured raw GoXLR mic if present when an endpoint disappears while the
+processor is running, as do shutdown and service failure hooks (skipping the
+write and leaving the default to WirePlumber if the raw source is absent).
 
 The processor writes state atomically under an advisory lock to
 `$XDG_STATE_HOME/sonix/processing-v1.json` (or
