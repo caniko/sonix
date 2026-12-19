@@ -65,7 +65,9 @@
       systemd = fakeSystemctl;
     };
 
-  mkArtifacts = {serial ? "S200805412CQK"}:
+  mkArtifacts = {
+    serial ? "S200805412CQK",
+  }:
     import ../modules/goxlr-artifacts.nix {
       inherit lib;
       pkgs = testPkgs;
